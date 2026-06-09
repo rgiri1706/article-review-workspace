@@ -1,0 +1,190 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+    provider = "prisma-client-js"
+    output   = "../generated/prisma"
+}
+
+datasource db {
+    provider = "postgresql"
+    url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Auth models (required by NextAuth / Auth.js Prisma adapter)
+// ---------------------------------------------------------------------------
+
+model Account {
+    id                       String  @id @default(cuid())
+    userId                   String
+    type                     String
+    provider                 String
+    providerAccountId        String
+    refresh_token            String?
+    access_token             String?
+    expires_at               Int?
+    token_type               String?
+    scope                    String?
+    id_token                 String?
+    session_state            String?
+    user                     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+    refresh_token_expires_in Int?
+
+    @@unique([provider, providerAccountId])
+}
+
+model Session {
+    id           String   @id @default(cuid())
+    sessionToken String   @unique
+    userId       String
+    expires      DateTime
+    user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model User {
+    id            String    @id @default(cuid())
+    name          String?
+    email         String?   @unique
+    emailVerified DateTime?
+    image         String?
+    // For the credentials-based demo login we store a hashed password.
+    passwordHash  String?
+
+    accounts Account[]
+    sessions Session[]
+
+    orgMemberships     OrgMembership[]
+    projectMemberships ProjectMembership[]
+    decidedArticles    Article[]           @relation("ArticleDecidedBy")
+}
+
+model VerificationToken {
+    identifier String
+    token      String   @unique
+    expires    DateTime
+
+    @@unique([identifier, token])
+}
+
+// ---------------------------------------------------------------------------
+// Domain models: Organization -> Project -> Article
+// ---------------------------------------------------------------------------
+
+enum OrgRole {
+    OWNER
+    ADMIN
+    MEMBER
+}
+
+enum ProjectRole {
+    OWNER
+    REVIEWER
+}
+
+enum ReviewDecision {
+    UNSCREENED
+    INCLUDE
+    EXCLUDE
+    MAYBE
+}
+
+enum Priority {
+    LOW
+    MEDIUM
+    HIGH
+}
+
+model Organization {
+    id        String   @id @default(cuid())
+    name      String
+    slug      String   @unique
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    members  OrgMembership[]
+    projects Project[]
+}
+
+model OrgMembership {
+    id     String  @id @default(cuid())
+    role   OrgRole @default(MEMBER)
+    userId String
+    orgId  String
+
+    user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+    organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+    createdAt DateTime @default(now())
+
+    // A user can only have one membership row per organization.
+    @@unique([userId, orgId])
+    @@index([orgId])
+}
+
+model Project {
+    id          String   @id @default(cuid())
+    name        String
+    description String?
+    orgId       String
+    createdAt   DateTime @default(now())
+    updatedAt   DateTime @updatedAt
+
+    organization Organization        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+    members      ProjectMembership[]
+    articles     Article[]
+
+    @@index([orgId])
+}
+
+model ProjectMembership {
+    id        String      @id @default(cuid())
+    role      ProjectRole @default(REVIEWER)
+    userId    String
+    projectId String
+
+    user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+    project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+    createdAt DateTime @default(now())
+
+    // A user can only have one membership row per project.
+    @@unique([userId, projectId])
+    @@index([projectId])
+}
+
+model Article {
+    id        String @id @default(cuid())
+    projectId String
+
+    // --- PubMed-style imported fields ---
+    pmid            String?
+    title           String
+    authors         String?
+    citation        String?
+    firstAuthor     String?
+    journal         String?
+    publicationYear Int?
+    createDate      DateTime?
+    pmcid           String?
+    nihmsId         String?
+    doi             String?
+
+    // --- Review workflow state ---
+    decision  ReviewDecision @default(UNSCREENED)
+    priority  Priority?
+    notes     String?
+    decidedById String?
+    decidedAt   DateTime?
+
+    createdAt DateTime @default(now())
+    updatedAt DateTime @updatedAt
+
+    project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+    decidedBy User?   @relation("ArticleDecidedBy", fields: [decidedById], references: [id])
+
+    // Prevent importing the same PubMed article twice into one project.
+    @@unique([projectId, pmid])
+    @@index([projectId])
+    @@index([projectId, decision])
+}
